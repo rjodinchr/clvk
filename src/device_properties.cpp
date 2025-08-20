@@ -192,9 +192,7 @@ struct cvk_device_properties_amd : public cvk_device_properties_virtual {
             "trunc",
         });
     }
-    std::string clspv_options() const override final {
-        return "-hack-convert-to-float";
-    }
+    bool keep_memory_allocations_mapped() const override final { return true; }
 };
 
 static bool isAMDDevice(const char* name, const uint32_t vendorID) {
