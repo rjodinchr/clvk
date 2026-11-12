@@ -452,7 +452,22 @@ cvk_image* cvk_image::create(cvk_context* ctx, cl_mem_flags flags,
     return *errcode_ret == CL_SUCCESS ? image.release() : nullptr;
 }
 
-cl_int cvk_image::init_vulkan_image(void* external_memory_handle) {
+cvk_image* cvk_image::create_write_enabled_image_from(cvk_image* image) {
+    auto properties = image->properties();
+    auto image_write_enabled =
+        std::make_unique<cvk_image>(image->m_context, CL_MEM_WRITE_ONLY,
+                                    (const cl_image_desc*)&(image->m_desc),
+                                    (const cl_image_format*)&(image->m_format),
+                                    nullptr, std::move(properties));
+    if (image_write_enabled->init(nullptr, image->m_memory) != CL_SUCCESS) {
+        return nullptr;
+    }
+    return image_write_enabled.release();
+}
+
+cl_int
+cvk_image::init_vulkan_image(void* external_memory_handle,
+                             std::shared_ptr<cvk_memory_allocation> memory) {
     // Translate image type and size
     VkImageType image_type;
     VkExtent3D extent;
@@ -533,6 +548,10 @@ cl_int cvk_image::init_vulkan_image(void* external_memory_handle) {
     // Create Image
     VkImageTiling tiling = VK_IMAGE_TILING_OPTIMAL;
     VkImageUsageFlags usage = prepare_usage_flags();
+    VkImageCreateFlags create_flags = 0;
+    if (memory != nullptr) {
+        create_flags |= VK_IMAGE_CREATE_ALIAS_BIT;
+    }
     const void* image_pnext = nullptr;
 #ifdef CLVK_ENABLE_ANDROID_HARDWARE_BUFFER
     VkExternalMemoryImageCreateInfo extImageCreateInfo = {
@@ -555,7 +574,7 @@ cl_int cvk_image::init_vulkan_image(void* external_memory_handle) {
     VkImageCreateInfo imageCreateInfo = {
         VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO,
         image_pnext,               // pNext
-        0,                         // flags
+        create_flags,              // flags
         image_type,                // imageType
         fmt.vkfmt,                 // format
         extent,                    // extent
@@ -601,8 +620,10 @@ cl_int cvk_image::init_vulkan_image(void* external_memory_handle) {
         return CL_MEM_OBJECT_ALLOCATION_FAILURE;
     }
 
-    CVK_ASSERT(m_desc.image_type != CL_MEM_OBJECT_IMAGE1D_BUFFER);
-    if (is_external_memory()) {
+    if (memory != nullptr) {
+        m_memory = memory;
+    } else if (is_external_memory()) {
+        CVK_ASSERT(m_desc.image_type != CL_MEM_OBJECT_IMAGE1D_BUFFER);
 #ifdef CLVK_ENABLE_ANDROID_HARDWARE_BUFFER
         if (external_memory_handle_type() ==
             CL_EXTERNAL_MEMORY_HANDLE_ANDROID_HARDWARE_BUFFER_KHR) {
@@ -657,6 +678,7 @@ cl_int cvk_image::init_vulkan_image(void* external_memory_handle) {
         return CL_MEM_OBJECT_ALLOCATION_FAILURE;
 #endif
     } else {
+        CVK_ASSERT(m_desc.image_type != CL_MEM_OBJECT_IMAGE1D_BUFFER);
         // Select memory type
         cvk_device::allocation_parameters params =
             device->select_memory_for(m_image);
@@ -816,11 +838,12 @@ cl_int cvk_image::init_vulkan_texel_buffer() {
     return CL_SUCCESS;
 }
 
-cl_int cvk_image::init(void* external_memory_handle) {
+cl_int cvk_image::init(void* external_memory_handle,
+                       std::shared_ptr<cvk_memory_allocation> memory) {
     if (is_backed_by_buffer_view()) {
         return init_vulkan_texel_buffer();
     } else {
-        return init_vulkan_image(external_memory_handle);
+        return init_vulkan_image(external_memory_handle, memory);
     }
 }
 

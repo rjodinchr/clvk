@@ -866,6 +866,8 @@ struct cvk_image : public cvk_mem {
                              cl_int* errcode_ret,
                              cvk_external_memory_info&& ext_mem_info = {});
 
+    static cvk_image* create_write_enabled_image_from(cvk_image* image);
+
     bool is_backed_by_buffer_view() const {
         return type() == CL_MEM_OBJECT_IMAGE1D_BUFFER;
     }
@@ -1059,9 +1061,11 @@ struct cvk_image : public cvk_mem {
 private:
     VkImageView get_or_create_vulkan_view(VkImageView& view,
                                           const VkComponentMapping& components);
-    cl_int init_vulkan_image(void* external_memory_handle);
+    cl_int init_vulkan_image(void* external_memory_handle,
+                             std::shared_ptr<cvk_memory_allocation> memory);
     cl_int init_vulkan_texel_buffer();
-    cl_int init(void* external_memory_handle);
+    cl_int init(void* external_memory_handle = nullptr,
+                std::shared_ptr<cvk_memory_allocation> memory = nullptr);
 
     size_t num_channels() const {
         switch (m_format.image_channel_order) {
