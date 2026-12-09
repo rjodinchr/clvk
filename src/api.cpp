@@ -39,52 +39,64 @@ namespace {
 
 // Validation functions
 bool is_valid_platform(cl_platform_id platform) {
-    return platform != nullptr && icd_downcast(platform)->is_valid();
+    return platform != nullptr && platform->is_valid();
 }
+bool is_valid_platform(cvk_platform*) = delete;
 
 bool is_valid_device(cl_device_id device) {
-    return device != nullptr && icd_downcast(device)->is_valid();
+    return device != nullptr && device->is_valid();
 }
+bool is_valid_device(cvk_device*) = delete;
 
 bool is_valid_context(cl_context context) {
-    return context != nullptr && icd_downcast(context)->is_valid();
+    return context != nullptr && context->is_valid();
 }
+bool is_valid_context(cvk_context*) = delete;
 
 bool is_valid_program(cl_program program) {
-    return program != nullptr && icd_downcast(program)->is_valid();
+    return program != nullptr && program->is_valid();
 }
+bool is_valid_program(cvk_program*) = delete;
 
 bool is_valid_kernel(cl_kernel kernel) {
-    return kernel != nullptr && icd_downcast(kernel)->is_valid();
+    return kernel != nullptr && kernel->is_valid();
 }
+bool is_valid_kernel(cvk_kernel*) = delete;
 
 bool is_valid_sampler(cl_sampler sampler) {
-    return sampler != nullptr && icd_downcast(sampler)->is_valid();
+    return sampler != nullptr && sampler->is_valid();
 }
+bool is_valid_sampler(cvk_sampler*) = delete;
 
 bool is_valid_mem_object(cl_mem mem) {
-    return mem != nullptr && icd_downcast(mem)->is_valid();
+    return mem != nullptr && mem->is_valid();
 }
+bool is_valid_mem_object(cvk_mem*) = delete;
 
 bool is_valid_buffer(cl_mem mem) {
     return is_valid_mem_object(mem) && icd_downcast(mem)->is_buffer_type();
 }
+bool is_valid_buffer(cvk_mem*) = delete;
 
 bool is_valid_image(cl_mem mem) {
     return is_valid_mem_object(mem) && icd_downcast(mem)->is_image_type();
 }
+bool is_valid_image(cvk_mem*) = delete;
 
 bool is_valid_command_queue(cl_command_queue queue) {
-    return queue != nullptr && icd_downcast(queue)->is_valid();
+    return queue != nullptr && queue->is_valid();
 }
+bool is_valid_command_queue(cvk_command_queue*) = delete;
 
 bool is_valid_event(cl_event event) {
-    return event != nullptr && icd_downcast(event)->is_valid();
+    return event != nullptr && event->is_valid();
 }
+bool is_valid_event(cvk_event*) = delete;
 
 bool is_valid_semaphore(cl_semaphore_khr sem) {
-    return sem != nullptr && icd_downcast(sem)->is_valid();
+    return sem != nullptr && sem->is_valid();
 }
+bool is_valid_semaphore(cvk_semaphore*) = delete;
 
 bool is_valid_event_wait_list(cl_uint num_events_in_wait_list,
                               const cl_event* event_wait_list) {
@@ -506,11 +518,11 @@ cl_int CLVK_API_CALL clGetDeviceInfo(cl_device_id dev,
     cl_device_fp_atomic_capabilities_ext val_fp_atomic_capabilities;
     std::vector<size_t> val_subgroup_sizes;
 
-    auto device = icd_downcast(dev);
-
-    if (!is_valid_device(device)) {
+    if (!is_valid_device(dev)) {
         return CL_INVALID_DEVICE;
     }
+
+    auto device = icd_downcast(dev);
 
     switch (param_name) {
     case CL_DEVICE_PLATFORM:
@@ -1446,17 +1458,19 @@ cl_int CLVK_API_CALL clSetEventCallback(
     return CL_SUCCESS;
 }
 
-cl_int cvk_enqueue_marker_with_wait_list(cvk_command_queue* command_queue,
+cl_int cvk_enqueue_marker_with_wait_list(cl_command_queue cq,
                                          cl_uint num_events_in_wait_list,
                                          const cl_event* event_wait_list,
                                          cl_event* event) {
-    if (!is_valid_command_queue(command_queue)) {
+    if (!is_valid_command_queue(cq)) {
         return CL_INVALID_COMMAND_QUEUE;
     }
 
     if (!is_valid_event_wait_list(num_events_in_wait_list, event_wait_list)) {
         return CL_INVALID_EVENT_WAIT_LIST;
     }
+
+    auto command_queue = icd_downcast(cq);
 
     if (!is_same_context(command_queue, num_events_in_wait_list,
                          event_wait_list)) {
@@ -1479,9 +1493,8 @@ cl_int CLVK_API_CALL clEnqueueMarkerWithWaitList(
                  command_queue, num_events_in_wait_list, event_wait_list,
                  event);
 
-    return cvk_enqueue_marker_with_wait_list(icd_downcast(command_queue),
-                                             num_events_in_wait_list,
-                                             event_wait_list, event);
+    return cvk_enqueue_marker_with_wait_list(
+        command_queue, num_events_in_wait_list, event_wait_list, event);
 }
 
 cl_int CLVK_API_CALL clEnqueueMarker(cl_command_queue command_queue,
@@ -1489,15 +1502,14 @@ cl_int CLVK_API_CALL clEnqueueMarker(cl_command_queue command_queue,
     TRACE_FUNCTION("command_queue", (uintptr_t)command_queue);
     LOG_API_CALL("command_queue = %p, event = %p", command_queue, event);
 
-    return cvk_enqueue_marker_with_wait_list(icd_downcast(command_queue), 0,
-                                             nullptr, event);
+    return cvk_enqueue_marker_with_wait_list(command_queue, 0, nullptr, event);
 }
 
-cl_int cvk_enqueue_barrier_with_wait_list(cvk_command_queue* command_queue,
+cl_int cvk_enqueue_barrier_with_wait_list(cl_command_queue cq,
                                           cl_uint num_events_in_wait_list,
                                           const cl_event* event_wait_list,
                                           cl_event* event) {
-    if (!is_valid_command_queue(command_queue)) {
+    if (!is_valid_command_queue(cq)) {
         return CL_INVALID_COMMAND_QUEUE;
     }
 
@@ -1505,6 +1517,7 @@ cl_int cvk_enqueue_barrier_with_wait_list(cvk_command_queue* command_queue,
         return CL_INVALID_EVENT_WAIT_LIST;
     }
 
+    auto command_queue = icd_downcast(cq);
     auto cmd = new cvk_command_dep(command_queue, CL_COMMAND_BARRIER);
 
     return command_queue->enqueue_command_with_deps(
@@ -1521,17 +1534,16 @@ cl_int CLVK_API_CALL clEnqueueBarrierWithWaitList(
                  command_queue, num_events_in_wait_list, event_wait_list,
                  event);
 
-    return cvk_enqueue_barrier_with_wait_list(icd_downcast(command_queue),
-                                              num_events_in_wait_list,
-                                              event_wait_list, event);
+    return cvk_enqueue_barrier_with_wait_list(
+        command_queue, num_events_in_wait_list, event_wait_list, event);
 }
 
 cl_int CLVK_API_CALL clEnqueueBarrier(cl_command_queue command_queue) {
     TRACE_FUNCTION("command_queue", (uintptr_t)command_queue);
     LOG_API_CALL("command_queue = %p", command_queue);
 
-    return cvk_enqueue_barrier_with_wait_list(icd_downcast(command_queue), 0,
-                                              nullptr, nullptr);
+    return cvk_enqueue_barrier_with_wait_list(command_queue, 0, nullptr,
+                                              nullptr);
 }
 
 cl_int CLVK_API_CALL clGetEventInfo(cl_event evt, cl_event_info param_name,
@@ -1552,11 +1564,11 @@ cl_int CLVK_API_CALL clGetEventInfo(cl_event evt, cl_event_info param_name,
     cl_command_type val_command_type;
     cl_command_queue val_command_queue;
 
-    auto event = icd_downcast(evt);
-
-    if (!is_valid_event(event)) {
+    if (!is_valid_event(evt)) {
         return CL_INVALID_EVENT;
     }
+
+    auto event = icd_downcast(evt);
 
     switch (param_name) {
     case CL_EVENT_REFERENCE_COUNT:
@@ -1800,11 +1812,11 @@ cl_int CLVK_API_CALL clGetCommandQueueInfo(cl_command_queue cq,
     cl_command_queue_properties val_properties;
     cl_command_queue val_queue;
 
-    auto command_queue = icd_downcast(cq);
-
-    if (!is_valid_command_queue(command_queue)) {
+    if (!is_valid_command_queue(cq)) {
         return CL_INVALID_COMMAND_QUEUE;
     }
+
+    auto command_queue = icd_downcast(cq);
 
     switch (param_name) {
     case CL_QUEUE_REFERENCE_COUNT:
@@ -2173,9 +2185,16 @@ cl_mem CLVK_API_CALL clCreateSubBuffer(cl_mem buf, cl_mem_flags flags,
                  buf, flags, buffer_create_type, buffer_create_info,
                  errcode_ret);
 
+    if (!is_valid_buffer(buf)) {
+        if (errcode_ret != nullptr) {
+            *errcode_ret = CL_INVALID_MEM_OBJECT;
+        }
+        return nullptr;
+    }
+
     auto buffer = static_cast<cvk_buffer*>(buf);
 
-    if (!is_valid_buffer(buffer) || buffer->is_sub_buffer()) {
+    if (buffer->is_sub_buffer()) {
         if (errcode_ret != nullptr) {
             *errcode_ret = CL_INVALID_MEM_OBJECT;
         }
@@ -2305,11 +2324,11 @@ cl_int CLVK_API_CALL clEnqueueMigrateMemObjects(
     // TODO CL_MEM_OBJECT_ALLOCATION_FAILURE if there is a failure to allocate
     // memory for the specified set of memory objects in mem_objects.
 
-    auto command_queue = icd_downcast(cq);
-
-    if (!is_valid_command_queue(command_queue)) {
+    if (!is_valid_command_queue(cq)) {
         return CL_INVALID_COMMAND_QUEUE;
     }
+
+    auto command_queue = icd_downcast(cq);
 
     if (!is_valid_event_wait_list(num_events_in_wait_list, event_wait_list)) {
         return CL_INVALID_EVENT_WAIT_LIST;
@@ -2355,11 +2374,11 @@ cl_int CLVK_API_CALL clGetMemObjectInfo(cl_mem mem, cl_mem_info param_name,
     void* val_ptr;
     cl_bool val_bool;
 
-    auto memobj = icd_downcast(mem);
-
-    if (!is_valid_mem_object(memobj)) {
+    if (!is_valid_mem_object(mem)) {
         return CL_INVALID_MEM_OBJECT;
     }
+
+    auto memobj = icd_downcast(mem);
 
     switch (param_name) {
     case CL_MEM_REFERENCE_COUNT:
@@ -2501,14 +2520,14 @@ cl_program CLVK_API_CALL clCreateProgramWithBinary(
                  ctx, num_devices, device_list, lengths, binaries,
                  binary_status, errcode_ret);
 
-    auto context = icd_downcast(ctx);
-
-    if (!is_valid_context(context)) {
+    if (!is_valid_context(ctx)) {
         if (errcode_ret != nullptr) {
             *errcode_ret = CL_INVALID_CONTEXT;
         }
         return nullptr;
     }
+
+    auto context = icd_downcast(ctx);
 
     if ((num_devices != 1) || (device_list == nullptr)) {
         if (errcode_ret != nullptr) {
@@ -2612,11 +2631,11 @@ clBuildProgram(cl_program prog, cl_uint num_devices,
                  prog, num_devices, device_list, options, pfn_notify,
                  user_data);
 
-    auto program = icd_downcast(prog);
-
-    if (!is_valid_program(program)) {
+    if (!is_valid_program(prog)) {
         return CL_INVALID_PROGRAM;
     }
+
+    auto program = icd_downcast(prog);
 
     if (((num_devices > 0) && (device_list == nullptr)) ||
         ((num_devices == 0) && (device_list != nullptr))) {
@@ -2667,11 +2686,11 @@ cl_int CLVK_API_CALL clCompileProgram(
                  prog, num_devices, device_list, options, num_input_headers,
                  input_headers, header_include_names, pfn_notify, user_data);
 
-    auto program = icd_downcast(prog);
-
-    if (!is_valid_program(program)) {
+    if (!is_valid_program(prog)) {
         return CL_INVALID_PROGRAM;
     }
+
+    auto program = icd_downcast(prog);
 
     if (((device_list == nullptr) && (num_devices > 0)) ||
         ((device_list != nullptr) && (num_devices == 0))) {
@@ -2841,11 +2860,11 @@ cl_int CLVK_API_CALL clGetProgramInfo(cl_program prog,
     std::vector<size_t> val_sizet_vec;
     std::vector<cl_device_id> val_devices;
 
-    auto program = icd_downcast(prog);
-
-    if (!is_valid_program(program)) {
+    if (!is_valid_program(prog)) {
         return CL_INVALID_PROGRAM;
     }
+
+    auto program = icd_downcast(prog);
 
     bool program_built_once = false;
     for (auto dev : program->devices()) {
@@ -2976,16 +2995,16 @@ cl_int CLVK_API_CALL clGetProgramBuildInfo(cl_program prog, cl_device_id dev,
     cl_program_binary_type val_binarytype;
     size_t val_sizet;
 
-    auto device = icd_downcast(dev);
-    auto program = icd_downcast(prog);
-
-    if (!is_valid_program(program)) {
+    if (!is_valid_program(prog)) {
         return CL_INVALID_PROGRAM;
     }
 
-    if (!is_valid_device(device)) { // TODO check the program knows the device
+    if (!is_valid_device(dev)) { // TODO check the program knows the device
         return CL_INVALID_DEVICE;
     }
+
+    auto device = icd_downcast(dev);
+    auto program = icd_downcast(prog);
 
     switch (param_name) {
     case CL_PROGRAM_BUILD_STATUS:
@@ -3089,14 +3108,14 @@ cl_kernel CLVK_API_CALL clCreateKernel(cl_program prog, const char* kernel_name,
                    TRACE_STRING(kernel_name));
     LOG_API_CALL("program = %p, kernel_name = %s", prog, kernel_name);
 
-    auto program = icd_downcast(prog);
-
-    if (!is_valid_program(program)) {
+    if (!is_valid_program(prog)) {
         if (errcode_ret != nullptr) {
             *errcode_ret = CL_INVALID_PROGRAM;
         }
         return nullptr;
     }
+
+    auto program = icd_downcast(prog);
 
     if (program->build_status() != CL_BUILD_SUCCESS) {
         if (errcode_ret != nullptr) {
@@ -3125,11 +3144,11 @@ cl_int CLVK_API_CALL clCreateKernelsInProgram(cl_program prog,
         "program = %p, num_kernels = %u, kernels = %p, num_kernels_ret = %p",
         prog, num_kernels, kernels, num_kernels_ret);
 
-    auto program = icd_downcast(prog);
-
-    if (!is_valid_program(program)) {
+    if (!is_valid_program(prog)) {
         return CL_INVALID_PROGRAM;
     }
+
+    auto program = icd_downcast(prog);
 
     if (program->build_status() != CL_BUILD_SUCCESS) {
         return CL_INVALID_PROGRAM_EXECUTABLE;
@@ -3197,11 +3216,11 @@ cl_int CLVK_API_CALL clSetKernelArg(cl_kernel kern, cl_uint arg_index,
     LOG_API_CALL("kernel = %p, arg_index = %u, arg_size = %zu, arg_value = %p",
                  kern, arg_index, arg_size, arg_value);
 
-    auto kernel = icd_downcast(kern);
-
-    if (!is_valid_kernel(kernel)) {
+    if (!is_valid_kernel(kern)) {
         return CL_INVALID_KERNEL;
     }
+
+    auto kernel = icd_downcast(kern);
 
     // TODO CL_INVALID_ARG_VALUE if arg_value specified is not a valid value.
     // TODO CL_INVALID_ARG_SIZE if arg_size does not match the size of the data
@@ -3275,11 +3294,11 @@ cl_int CLVK_API_CALL clGetKernelInfo(cl_kernel kern, cl_kernel_info param_name,
     cl_program val_program;
     api_query_string val_string;
 
-    auto kernel = icd_downcast(kern);
-
-    if (!is_valid_kernel(kernel)) {
+    if (!is_valid_kernel(kern)) {
         return CL_INVALID_KERNEL;
     }
+
+    auto kernel = icd_downcast(kern);
 
     switch (param_name) {
     case CL_KERNEL_REFERENCE_COUNT:
@@ -3351,11 +3370,11 @@ cl_int CLVK_API_CALL clGetKernelArgInfo(cl_kernel kern, cl_uint arg_index,
     cl_kernel_arg_access_qualifier val_access_qualifier;
     cl_kernel_arg_type_qualifier val_type_qualifier;
 
-    auto kernel = icd_downcast(kern);
-
-    if (!is_valid_kernel(kernel)) {
+    if (!is_valid_kernel(kern)) {
         return CL_INVALID_KERNEL;
     }
+
+    auto kernel = icd_downcast(kern);
 
     if (arg_index >= kernel->num_args()) {
         return CL_INVALID_ARG_INDEX;
@@ -3428,12 +3447,12 @@ cl_int CLVK_API_CALL clGetKernelWorkGroupInfo(
     cl_ulong val_ulong;
     std::array<size_t, 3> val_wgs;
 
-    auto device = icd_downcast(dev);
-    auto kernel = icd_downcast(kern);
-
-    if (!is_valid_kernel(kernel)) {
+    if (!is_valid_kernel(kern)) {
         return CL_INVALID_KERNEL;
     }
+
+    auto device = icd_downcast(dev);
+    auto kernel = icd_downcast(kern);
 
     switch (param_name) {
     case CL_KERNEL_WORK_GROUP_SIZE:
@@ -3504,16 +3523,20 @@ cl_int CLVK_API_CALL clGetKernelSubGroupInfo(
     size_t val_sizet, ret_size = 0;
     std::array<size_t, 3> val_lws;
 
+    if (!is_valid_kernel(kern)) {
+        return CL_INVALID_KERNEL;
+    }
+
     auto kernel = icd_downcast(kern);
 
-    if (!is_valid_kernel(kernel)) {
-        return CL_INVALID_KERNEL;
+    if (dev != nullptr && !is_valid_device(dev)) {
+        return CL_INVALID_DEVICE;
     }
 
     auto device =
         (dev == nullptr) ? kernel->context()->device() : icd_downcast(dev);
 
-    if (!is_valid_device(device) || device != kernel->context()->device()) {
+    if (device != kernel->context()->device()) {
         return CL_INVALID_DEVICE;
     }
 
@@ -3650,11 +3673,11 @@ cl_int CLVK_API_CALL clGetEventProfilingInfo(cl_event evt,
                  evt, param_name, param_value_size, param_value,
                  param_value_size_ret);
 
-    auto event = icd_downcast(evt);
-
-    if (!is_valid_event(event)) {
+    if (!is_valid_event(evt)) {
         return CL_INVALID_EVENT;
     }
+
+    auto event = icd_downcast(evt);
 
     switch (param_name) {
     case CL_PROFILING_COMMAND_QUEUED:
@@ -4040,16 +4063,16 @@ cl_int CLVK_API_CALL clEnqueueReadBuffer(cl_command_queue cq, cl_mem buf,
                  "%zu, size = %zu, ptr = %p",
                  cq, buf, blocking_read, offset, size, ptr);
 
-    auto buffer = icd_downcast(buf);
-    auto command_queue = icd_downcast(cq);
-
-    if (!is_valid_command_queue(command_queue)) {
+    if (!is_valid_command_queue(cq)) {
         return CL_INVALID_COMMAND_QUEUE;
     }
 
-    if (!is_valid_buffer(buffer)) {
+    if (!is_valid_buffer(buf)) {
         return CL_INVALID_MEM_OBJECT;
     }
+
+    auto command_queue = icd_downcast(cq);
+    auto buffer = icd_downcast(buf);
 
     if (buffer->has_any_flag(CL_MEM_HOST_WRITE_ONLY | CL_MEM_HOST_NO_ACCESS)) {
         return CL_INVALID_OPERATION;
@@ -4078,18 +4101,18 @@ cl_int CLVK_API_CALL clEnqueueWriteBuffer(cl_command_queue cq, cl_mem buf,
                  "%zu, size = %zu, ptr = %p",
                  cq, buf, blocking_write, offset, size, ptr);
 
-    auto buffer = icd_downcast(buf);
-    auto command_queue = icd_downcast(cq);
-
-    if (!is_valid_command_queue(command_queue)) {
+    if (!is_valid_command_queue(cq)) {
         return CL_INVALID_COMMAND_QUEUE;
     }
 
     // TODO validate the contexts
 
-    if (!is_valid_buffer(buffer)) {
+    if (!is_valid_buffer(buf)) {
         return CL_INVALID_MEM_OBJECT;
     }
+
+    auto command_queue = icd_downcast(cq);
+    auto buffer = icd_downcast(buf);
 
     if (buffer->has_any_flag(CL_MEM_HOST_READ_ONLY | CL_MEM_HOST_NO_ACCESS)) {
         return CL_INVALID_OPERATION;
@@ -4129,16 +4152,16 @@ cl_int CLVK_API_CALL clEnqueueReadBufferRect(
     LOG_API_CALL("ptr = %p, num_events = %u, event_wait_list = %p, event = %p",
                  ptr, num_events_in_wait_list, event_wait_list, event);
 
-    auto command_queue = icd_downcast(cq);
-    auto buffer = static_cast<cvk_buffer*>(buf);
-
-    if (!is_valid_command_queue(command_queue)) {
+    if (!is_valid_command_queue(cq)) {
         return CL_INVALID_COMMAND_QUEUE;
     }
 
-    if (!is_valid_buffer(buffer)) {
+    if (!is_valid_buffer(buf)) {
         return CL_INVALID_MEM_OBJECT;
     }
+
+    auto command_queue = icd_downcast(cq);
+    auto buffer = static_cast<cvk_buffer*>(buf);
 
     if (buffer->has_any_flag(CL_MEM_HOST_WRITE_ONLY | CL_MEM_HOST_NO_ACCESS)) {
         return CL_INVALID_OPERATION;
@@ -4219,16 +4242,16 @@ cl_int CLVK_API_CALL clEnqueueWriteBufferRect(
     LOG_API_CALL("ptr = %p, num_events = %u, event_wait_list = %p, event = %p",
                  ptr, num_events_in_wait_list, event_wait_list, event);
 
-    auto command_queue = icd_downcast(cq);
-    auto buffer = static_cast<cvk_buffer*>(buf);
-
-    if (!is_valid_command_queue(command_queue)) {
+    if (!is_valid_command_queue(cq)) {
         return CL_INVALID_COMMAND_QUEUE;
     }
 
-    if (!is_valid_buffer(buffer)) {
+    if (!is_valid_buffer(buf)) {
         return CL_INVALID_MEM_OBJECT;
     }
+
+    auto command_queue = icd_downcast(cq);
+    auto buffer = static_cast<cvk_buffer*>(buf);
 
     if (buffer->has_any_flag(CL_MEM_HOST_READ_ONLY | CL_MEM_HOST_NO_ACCESS)) {
         return CL_INVALID_OPERATION;
@@ -4298,16 +4321,16 @@ cl_int CLVK_API_CALL clEnqueueFillBuffer(
         cq, buf, pattern, pattern_size, offset, size, num_events_in_wait_list,
         event_wait_list, event);
 
-    auto buffer = icd_downcast(buf);
-    auto command_queue = icd_downcast(cq);
-
-    if (!is_valid_command_queue(command_queue)) {
+    if (!is_valid_command_queue(cq)) {
         return CL_INVALID_COMMAND_QUEUE;
     }
 
-    if (!is_valid_buffer(buffer)) {
+    if (!is_valid_buffer(buf)) {
         return CL_INVALID_MEM_OBJECT;
     }
+
+    auto command_queue = icd_downcast(cq);
+    auto buffer = icd_downcast(buf);
 
     // TODO check context
     // TODO check buffer bounds
@@ -4363,12 +4386,16 @@ cl_int CLVK_API_CALL clEnqueueCopyBuffer(cl_command_queue cq, cl_mem srcbuf,
                  cq, srcbuf, dstbuf, src_offset, dst_offset, size,
                  num_events_in_wait_list, event_wait_list, event);
 
-    auto command_queue = icd_downcast(cq);
-    auto src_buffer = icd_downcast(srcbuf);
-    auto dst_buffer = icd_downcast(dstbuf);
-
-    if (!is_valid_command_queue(command_queue)) {
+    if (!is_valid_command_queue(cq)) {
         return CL_INVALID_COMMAND_QUEUE;
+    }
+
+    if (!is_valid_buffer(srcbuf) || !is_valid_buffer(dstbuf)) {
+        return CL_INVALID_MEM_OBJECT;
+    }
+
+    if (!is_valid_event_wait_list(num_events_in_wait_list, event_wait_list)) {
+        return CL_INVALID_EVENT_WAIT_LIST;
     }
 
     if (!is_same_context(cq, srcbuf) || !is_same_context(cq, dstbuf)) {
@@ -4379,13 +4406,9 @@ cl_int CLVK_API_CALL clEnqueueCopyBuffer(cl_command_queue cq, cl_mem srcbuf,
         return CL_INVALID_CONTEXT;
     }
 
-    if (!is_valid_buffer(src_buffer) || !is_valid_buffer(dst_buffer)) {
-        return CL_INVALID_MEM_OBJECT;
-    }
-
-    if (!is_valid_event_wait_list(num_events_in_wait_list, event_wait_list)) {
-        return CL_INVALID_EVENT_WAIT_LIST;
-    }
+    auto command_queue = icd_downcast(cq);
+    auto src_buffer = icd_downcast(srcbuf);
+    auto dst_buffer = icd_downcast(dstbuf);
 
     return cvk_enqueue_copy_buffer(
         command_queue, CL_COMMAND_COPY_BUFFER,
@@ -4553,22 +4576,22 @@ void* CLVK_API_CALL clEnqueueMapBuffer(cl_command_queue cq, cl_mem buf,
     LOG_API_CALL("command_queue = %p, buffer = %p, offset = %zu, size = %zu",
                  cq, buf, offset, size);
 
-    auto command_queue = icd_downcast(cq);
-    auto buffer = static_cast<cvk_buffer*>(buf);
-
-    if (!is_valid_command_queue(command_queue)) {
+    if (!is_valid_command_queue(cq)) {
         if (errcode_ret != nullptr) {
             *errcode_ret = CL_INVALID_COMMAND_QUEUE;
         }
         return nullptr;
     }
 
-    if (!is_valid_buffer(buffer)) {
+    if (!is_valid_buffer(buf)) {
         if (errcode_ret != nullptr) {
             *errcode_ret = CL_INVALID_MEM_OBJECT;
         }
         return nullptr;
     }
+
+    auto command_queue = icd_downcast(cq);
+    auto buffer = static_cast<cvk_buffer*>(buf);
 
     if (!is_valid_event_wait_list(num_events_in_wait_list, event_wait_list)) {
         if (errcode_ret != nullptr) {
@@ -4760,16 +4783,16 @@ cl_int CLVK_API_CALL clEnqueueUnmapMemObject(cl_command_queue cq, cl_mem mem,
     LOG_API_CALL("command_queue = %p, memobj = %p, mapped_ptr = %p", cq, mem,
                  mapped_ptr);
 
-    auto command_queue = icd_downcast(cq);
-    auto memobj = icd_downcast(mem);
-
-    if (!is_valid_command_queue(command_queue)) {
+    if (!is_valid_command_queue(cq)) {
         return CL_INVALID_COMMAND_QUEUE;
     }
 
-    if (!is_valid_mem_object(memobj)) {
+    if (!is_valid_mem_object(mem)) {
         return CL_INVALID_MEM_OBJECT;
     }
+
+    auto command_queue = icd_downcast(cq);
+    auto memobj = icd_downcast(mem);
 
     if (memobj->is_image_type()) {
         auto image = static_cast<cvk_image*>(memobj);
@@ -4792,23 +4815,26 @@ cl_int CLVK_API_CALL clEnqueueUnmapMemObject(cl_command_queue cq, cl_mem mem,
 }
 
 cl_int cvk_enqueue_ndrange_kernel(
-    cvk_command_queue* command_queue, cvk_kernel* kernel, uint32_t dims,
+    cl_command_queue cq, cl_kernel kern, uint32_t dims,
     const size_t* global_work_offset, const size_t* global_work_size,
     const size_t* local_work_size, cl_uint num_events_in_wait_list,
     const cl_event* event_wait_list, cl_event* event) {
 
     // TODO check that it's a host command queue
-    if (!is_valid_command_queue(command_queue)) {
+    if (!is_valid_command_queue(cq)) {
         return CL_INVALID_COMMAND_QUEUE;
     }
 
-    if (!is_valid_kernel(kernel)) {
+    if (!is_valid_kernel(kern)) {
         return CL_INVALID_KERNEL;
     }
 
     if (!is_valid_event_wait_list(num_events_in_wait_list, event_wait_list)) {
         return CL_INVALID_EVENT_WAIT_LIST;
     }
+
+    auto command_queue = icd_downcast(cq);
+    auto kernel = icd_downcast(kern);
 
     if (!is_same_context(command_queue, kernel)) {
         return CL_INVALID_CONTEXT;
@@ -4951,9 +4977,9 @@ cl_int CLVK_API_CALL clEnqueueTask(cl_command_queue command_queue,
 
     static const size_t one = 1;
 
-    return cvk_enqueue_ndrange_kernel(
-        icd_downcast(command_queue), icd_downcast(kernel), 1, nullptr, &one,
-        &one, num_events_in_wait_list, event_wait_list, event);
+    return cvk_enqueue_ndrange_kernel(command_queue, kernel, 1, nullptr, &one,
+                                      &one, num_events_in_wait_list,
+                                      event_wait_list, event);
 }
 
 cl_int CLVK_API_CALL clEnqueueNDRangeKernel(
@@ -4972,9 +4998,8 @@ cl_int CLVK_API_CALL clEnqueueNDRangeKernel(
         event_wait_list, event);
 
     return cvk_enqueue_ndrange_kernel(
-        icd_downcast(command_queue), icd_downcast(kernel), work_dim,
-        global_work_offset, global_work_size, local_work_size,
-        num_events_in_wait_list, event_wait_list, event);
+        command_queue, kernel, work_dim, global_work_offset, global_work_size,
+        local_work_size, num_events_in_wait_list, event_wait_list, event);
 }
 
 cl_int CLVK_API_CALL clEnqueueNativeKernel(
@@ -5157,11 +5182,11 @@ cl_int CLVK_API_CALL clGetSamplerInfo(cl_sampler samp,
     cl_addressing_mode val_addressing_mode;
     cl_filter_mode val_filter_mode;
 
-    auto sampler = icd_downcast(samp);
-
-    if (!is_valid_sampler(sampler)) {
+    if (!is_valid_sampler(samp)) {
         return CL_INVALID_SAMPLER;
     }
+
+    auto sampler = icd_downcast(samp);
 
     switch (param_name) {
     case CL_SAMPLER_REFERENCE_COUNT:
@@ -5691,16 +5716,16 @@ cl_int cvk_enqueue_map_image(cl_command_queue cq, cl_mem img,
                              size_t* image_slice_pitch, cvk_buffer** map_buffer,
                              void** map_ptr, cl_uint num_events_in_wait_list,
                              const cl_event* event_wait_list, cl_event* event) {
-    auto command_queue = icd_downcast(cq);
-    auto image = static_cast<cvk_image*>(img);
-
-    if (!is_valid_command_queue(command_queue)) {
+    if (!is_valid_command_queue(cq)) {
         return CL_INVALID_COMMAND_QUEUE;
     }
 
-    if (!is_valid_image(image)) {
+    if (!is_valid_image(img)) {
         return CL_INVALID_MEM_OBJECT;
     }
+
+    auto command_queue = icd_downcast(cq);
+    auto image = static_cast<cvk_image*>(img);
 
     if (!is_valid_event_wait_list(num_events_in_wait_list, event_wait_list)) {
         return CL_INVALID_EVENT_WAIT_LIST;
@@ -5955,16 +5980,16 @@ cl_int CLVK_API_CALL clEnqueueReadImage(
                  region[0], region[1], region[2], row_pitch, slice_pitch, ptr,
                  num_events_in_wait_list, event_wait_list, event);
 
-    auto command_queue = icd_downcast(cq);
-    auto image = icd_downcast(img);
-
-    if (!is_valid_command_queue(command_queue)) {
+    if (!is_valid_command_queue(cq)) {
         return CL_INVALID_COMMAND_QUEUE;
     }
 
-    if (!is_valid_image(image)) {
+    if (!is_valid_image(img)) {
         return CL_INVALID_MEM_OBJECT;
     }
+
+    auto command_queue = icd_downcast(cq);
+    auto image = icd_downcast(img);
 
     if (!is_valid_event_wait_list(num_events_in_wait_list, event_wait_list)) {
         return CL_INVALID_EVENT_WAIT_LIST;
@@ -6018,16 +6043,16 @@ cl_int CLVK_API_CALL clEnqueueWriteImage(
                  input_slice_pitch, ptr, num_events_in_wait_list,
                  event_wait_list, event);
 
-    auto command_queue = icd_downcast(cq);
-    auto image = icd_downcast(img);
-
-    if (!is_valid_command_queue(command_queue)) {
+    if (!is_valid_command_queue(cq)) {
         return CL_INVALID_COMMAND_QUEUE;
     }
 
-    if (!is_valid_image(image)) {
+    if (!is_valid_image(img)) {
         return CL_INVALID_MEM_OBJECT;
     }
+
+    auto command_queue = icd_downcast(cq);
+    auto image = icd_downcast(img);
 
     if (!is_valid_event_wait_list(num_events_in_wait_list, event_wait_list)) {
         return CL_INVALID_EVENT_WAIT_LIST;
@@ -6082,9 +6107,7 @@ clEnqueueCopyImage(cl_command_queue cq, cl_mem src_image, cl_mem dst_image,
                  region[0], region[1], region[2], num_events_in_wait_list,
                  event_wait_list, event);
 
-    auto command_queue = icd_downcast(cq);
-
-    if (!is_valid_command_queue(command_queue)) {
+    if (!is_valid_command_queue(cq)) {
         return CL_INVALID_COMMAND_QUEUE;
     }
 
@@ -6092,15 +6115,17 @@ clEnqueueCopyImage(cl_command_queue cq, cl_mem src_image, cl_mem dst_image,
         return CL_INVALID_MEM_OBJECT;
     }
 
+    if (!is_valid_event_wait_list(num_events_in_wait_list, event_wait_list)) {
+        return CL_INVALID_EVENT_WAIT_LIST;
+    }
+
+    auto command_queue = icd_downcast(cq);
+
     if (!is_same_context(command_queue, src_image) ||
         !is_same_context(command_queue, dst_image) ||
         !is_same_context(command_queue, num_events_in_wait_list,
                          event_wait_list)) {
         return CL_INVALID_CONTEXT;
-    }
-
-    if (!is_valid_event_wait_list(num_events_in_wait_list, event_wait_list)) {
-        return CL_INVALID_EVENT_WAIT_LIST;
     }
 
     auto src_img = static_cast<cvk_image*>(src_image);
@@ -6189,11 +6214,11 @@ cl_int CLVK_API_CALL clEnqueueFillImage(
                  region[0], region[1], region[2], num_events_in_wait_list,
                  event_wait_list, event);
 
-    auto command_queue = icd_downcast(cq);
-
-    if (!is_valid_command_queue(command_queue)) {
+    if (!is_valid_command_queue(cq)) {
         return CL_INVALID_COMMAND_QUEUE;
     }
+
+    auto command_queue = icd_downcast(cq);
 
     if (!is_valid_image(image)) {
         return CL_INVALID_MEM_OBJECT;
@@ -6302,11 +6327,11 @@ cl_int CLVK_API_CALL clEnqueueCopyImageToBuffer(
                  src_origin[2], region[0], region[1], region[2], dst_offset,
                  num_events_in_wait_list, event_wait_list, event);
 
-    auto command_queue = icd_downcast(cq);
-
-    if (!is_valid_command_queue(command_queue)) {
+    if (!is_valid_command_queue(cq)) {
         return CL_INVALID_COMMAND_QUEUE;
     }
+
+    auto command_queue = icd_downcast(cq);
 
     if (!is_valid_image(src_image) || !is_valid_buffer(dst_buffer)) {
         return CL_INVALID_MEM_OBJECT;
@@ -6388,11 +6413,11 @@ cl_int CLVK_API_CALL clEnqueueCopyBufferToImage(
                  dst_origin[1], dst_origin[2], region[0], region[1], region[2],
                  num_events_in_wait_list, event_wait_list, event);
 
-    auto command_queue = icd_downcast(cq);
-
-    if (!is_valid_command_queue(command_queue)) {
+    if (!is_valid_command_queue(cq)) {
         return CL_INVALID_COMMAND_QUEUE;
     }
+
+    auto command_queue = icd_downcast(cq);
 
     if (!is_valid_image(dst_image) || !is_valid_buffer(src_buffer)) {
         return CL_INVALID_MEM_OBJECT;
@@ -6585,11 +6610,11 @@ clSetProgramSpecializationConstant(cl_program prog, cl_uint spec_id,
     return CL_INVALID_OPERATION;
 #endif
 
-    auto program = icd_downcast(prog);
-
-    if (!is_valid_program(program)) {
+    if (!is_valid_program(prog)) {
         return CL_INVALID_PROGRAM;
     }
+
+    auto program = icd_downcast(prog);
 
     // TODO CL_INVALID_OPERATION if no devices associated with program support
     // intermediate language programs.
@@ -6968,6 +6993,10 @@ clEnqueueWaitSemaphoresKHR(cl_command_queue command_queue,
         }
     }
 
+    if (!is_valid_event_wait_list(num_events_in_wait_list, event_wait_list)) {
+        return CL_INVALID_EVENT_WAIT_LIST;
+    }
+
     if (!is_same_context(command_queue, num_events_in_wait_list,
                          event_wait_list)) {
         return CL_INVALID_CONTEXT;
@@ -6975,10 +7004,6 @@ clEnqueueWaitSemaphoresKHR(cl_command_queue command_queue,
 
     if (!is_same_context(command_queue, num_sema_objects, sema_objects)) {
         return CL_INVALID_CONTEXT;
-    }
-
-    if (!is_valid_event_wait_list(num_events_in_wait_list, event_wait_list)) {
-        return CL_INVALID_EVENT_WAIT_LIST;
     }
 
     for (cl_uint i = 0; i < num_events_in_wait_list; i++) {
@@ -7027,6 +7052,10 @@ clEnqueueSignalSemaphoresKHR(cl_command_queue command_queue,
         }
     }
 
+    if (!is_valid_event_wait_list(num_events_in_wait_list, event_wait_list)) {
+        return CL_INVALID_EVENT_WAIT_LIST;
+    }
+
     if (!is_same_context(command_queue, num_events_in_wait_list,
                          event_wait_list)) {
         return CL_INVALID_CONTEXT;
@@ -7034,10 +7063,6 @@ clEnqueueSignalSemaphoresKHR(cl_command_queue command_queue,
 
     if (!is_same_context(command_queue, num_sema_objects, sema_objects)) {
         return CL_INVALID_CONTEXT;
-    }
-
-    if (!is_valid_event_wait_list(num_events_in_wait_list, event_wait_list)) {
-        return CL_INVALID_EVENT_WAIT_LIST;
     }
 
     for (cl_uint i = 0; i < num_events_in_wait_list; i++) {
@@ -7067,11 +7092,11 @@ cl_int clGetSemaphoreInfoKHR(const cl_semaphore_khr sema_object,
     cl_semaphore_type_khr val_semaphore_type;
     cl_semaphore_payload_khr val_semaphore_payload;
 
-    auto sem = icd_downcast(sema_object);
-
-    if (!is_valid_semaphore(sem)) {
+    if (!is_valid_semaphore(sema_object)) {
         return CL_INVALID_SEMAPHORE_KHR;
     }
+
+    auto sem = icd_downcast(sema_object);
 
     switch (param_name) {
     case CL_SEMAPHORE_CONTEXT_KHR:
@@ -7151,10 +7176,11 @@ static cl_int cvk_enqueue_external_mem_objects(
     cl_command_queue cq, cl_command_type type, cl_uint num_mem_objects,
     const cl_mem* mem_objects, cl_uint num_events_in_wait_list,
     const cl_event* event_wait_list, cl_event* event) {
-    auto command_queue = icd_downcast(cq);
-    if (!is_valid_command_queue(command_queue)) {
+    if (!is_valid_command_queue(cq)) {
         return CL_INVALID_COMMAND_QUEUE;
     }
+
+    auto command_queue = icd_downcast(cq);
 
     if ((num_mem_objects == 0 && mem_objects != nullptr) ||
         (num_mem_objects > 0 && mem_objects == nullptr)) {

@@ -52,9 +52,7 @@ static constexpr bool devices_support_images() { return true; }
 struct cvk_platform;
 struct cvk_kernel;
 
-struct cvk_device : public _cl_device_id,
-                    public refcounted,
-                    object_magic_header<object_magic::device> {
+struct cvk_device : public _cl_device_id, public refcounted {
 
     cvk_device(cvk_platform* platform, VkPhysicalDevice pd)
         : m_platform(platform), m_pdev(pd) {
@@ -1056,8 +1054,7 @@ static inline cvk_device* icd_downcast(cl_device_id device) {
     return static_cast<cvk_device*>(device);
 }
 
-struct cvk_platform : public _cl_platform_id,
-                      object_magic_header<object_magic::platform> {
+struct cvk_platform : public _cl_platform_id {
     cvk_platform() { build_extension_list(); }
     ~cvk_platform() {
         for (auto dev : m_devices) {
