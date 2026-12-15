@@ -211,6 +211,36 @@ bool map_flags_are_valid(cl_map_flags flags) {
     return true;
 }
 
+bool mem_flags_are_valid(cl_mem_flags flags) {
+    constexpr cl_mem_flags valid_mem_flags =
+        CL_MEM_READ_WRITE | CL_MEM_WRITE_ONLY | CL_MEM_READ_ONLY |
+        CL_MEM_USE_HOST_PTR | CL_MEM_ALLOC_HOST_PTR | CL_MEM_COPY_HOST_PTR |
+        CL_MEM_HOST_WRITE_ONLY | CL_MEM_HOST_READ_ONLY | CL_MEM_HOST_NO_ACCESS;
+
+    if (flags & ~valid_mem_flags) {
+        return false;
+    }
+    if ((flags & CL_MEM_READ_WRITE) && (flags & CL_MEM_WRITE_ONLY)) {
+        return false;
+    }
+    if ((flags & CL_MEM_READ_ONLY) &&
+        (flags & (CL_MEM_WRITE_ONLY | CL_MEM_READ_WRITE))) {
+        return false;
+    }
+    if ((flags & (CL_MEM_ALLOC_HOST_PTR | CL_MEM_COPY_HOST_PTR)) &&
+        (flags & CL_MEM_USE_HOST_PTR)) {
+        return false;
+    }
+    if ((flags & CL_MEM_HOST_READ_ONLY) && (flags & CL_MEM_HOST_WRITE_ONLY)) {
+        return false;
+    }
+    if ((flags & CL_MEM_HOST_NO_ACCESS) &&
+        (flags & (CL_MEM_HOST_READ_ONLY | CL_MEM_HOST_WRITE_ONLY))) {
+        return false;
+    }
+    return true;
+}
+
 bool is_compiler_available(cl_uint num_devices, const cl_device_id* devices) {
     for (cl_uint i = 0; i < num_devices; i++) {
         auto dev = icd_downcast(devices[i]);
@@ -1904,22 +1934,7 @@ cl_int CLVK_API_CALL clSetCommandQueueProperty(
 // Memory Object APIs
 static cl_int cvk_validate_mem_flags(cl_mem_flags flags,
                                      bool is_external_memory) {
-    if ((flags & CL_MEM_READ_WRITE) && (flags & CL_MEM_WRITE_ONLY)) {
-        return CL_INVALID_VALUE;
-    }
-    if ((flags & CL_MEM_READ_ONLY) &&
-        (flags & (CL_MEM_WRITE_ONLY | CL_MEM_READ_WRITE))) {
-        return CL_INVALID_VALUE;
-    }
-    if ((flags & (CL_MEM_ALLOC_HOST_PTR | CL_MEM_COPY_HOST_PTR)) &&
-        (flags & CL_MEM_USE_HOST_PTR)) {
-        return CL_INVALID_VALUE;
-    }
-    if ((flags & CL_MEM_HOST_READ_ONLY) && (flags & CL_MEM_HOST_WRITE_ONLY)) {
-        return CL_INVALID_VALUE;
-    }
-    if ((flags & CL_MEM_HOST_NO_ACCESS) &&
-        (flags & (CL_MEM_HOST_READ_ONLY | CL_MEM_HOST_WRITE_ONLY))) {
+    if (!mem_flags_are_valid(flags)) {
         return CL_INVALID_VALUE;
     }
     if (is_external_memory &&
@@ -2201,11 +2216,19 @@ cl_mem CLVK_API_CALL clCreateSubBuffer(cl_mem buf, cl_mem_flags flags,
         return nullptr;
     }
 
+    if (!mem_flags_are_valid(flags) ||
+        (flags & (CL_MEM_USE_HOST_PTR | CL_MEM_ALLOC_HOST_PTR |
+                  CL_MEM_COPY_HOST_PTR))) {
+        if (errcode_ret != nullptr) {
+            *errcode_ret = CL_INVALID_VALUE;
+        }
+        return nullptr;
+    }
+
     // TODO CL_INVALID_VALUE if buffer was created with CL_MEM_WRITE_ONLY and
     // flags specifies CL_MEM_READ_WRITE or CL_MEM_READ_ONLY, or if buffer was
     // created with CL_MEM_READ_ONLY and flags specifies CL_MEM_READ_WRITE or
-    // CL_MEM_WRITE_ONLY, or if flags specifies CL_MEM_USE_HOST_PTR or
-    // CL_MEM_ALLOC_HOST_PTR or CL_MEM_COPY_HOST_PTR.
+    // CL_MEM_WRITE_ONLY.
     // TODO CL_INVALID_VALUE if buffer was created with CL_MEM_HOST_WRITE_ONLY
     // and flags specifies CL_MEM_HOST_READ_ONLY or if buffer was created with
     // CL_MEM_HOST_READ_ONLY and flags specifies CL_MEM_HOST_WRITE_ONLY, or if
