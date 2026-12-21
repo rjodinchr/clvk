@@ -53,6 +53,11 @@ PROPERTY(std::string, clspv_options, "")
 // Comma separated list of build option prefixes to strip out.
 OPTION(std::set<std::string>, strip_build_options, std::set<std::string>())
 
+// Enable uniform region splitting by default unless uniform work-group size is
+// explicitly requested, without relaxing OpenCL C 1.x non-uniform work-group
+// validation.
+OPTION(bool, split_region_by_default, false)
+
 #if COMPILER_AVAILABLE
 #if !CLSPV_ONLINE_COMPILER
 
