@@ -33,6 +33,7 @@ enum class object_magic : uint32_t
     memory_object = 0x8899AABBU,
     sampler = 0x99AABBCCU,
     semaphore = 0xAABBCCDDU,
+    command_buffer = 0xBBCCDDEEU,
 };
 
 namespace clvk {
@@ -65,3 +66,5 @@ struct _cl_mem : clvk::typed_icd_object<object_magic::memory_object> {};
 struct _cl_sampler : clvk::typed_icd_object<object_magic::sampler> {};
 struct _cl_event : clvk::typed_icd_object<object_magic::event> {};
 struct _cl_semaphore_khr : clvk::typed_icd_object<object_magic::semaphore> {};
+struct _cl_command_buffer_khr
+    : clvk::typed_icd_object<object_magic::command_buffer> {};

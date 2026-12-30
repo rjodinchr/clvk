@@ -784,6 +784,7 @@ cl_int cvk_image::init_vulkan_texel_buffer() {
     if (!success) {
         return CL_IMAGE_FORMAT_NOT_SUPPORTED;
     }
+    m_vk_format = fmt.vkfmt;
 
     CVK_ASSERT(buffer());
     CVK_ASSERT(buffer()->is_buffer_type());

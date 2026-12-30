@@ -55,6 +55,7 @@ endif()
 # Core objects
 add_library(OpenCL-objects OBJECT
   api.cpp
+  command.cpp
   config.cpp
   context.cpp
   device.cpp

@@ -403,7 +403,8 @@ struct cvk_command_buffer {
         }
     }
 
-    CHECK_RETURN bool begin();
+    CHECK_RETURN bool begin(VkCommandBufferUsageFlags usage =
+                                VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT);
 
     CHECK_RETURN bool end() {
 #ifdef CLVK_UNIT_TESTING_ENABLED
@@ -411,22 +412,24 @@ struct cvk_command_buffer {
             return false;
         }
 #endif
-        VkMemoryBarrier memoryBarrier = {
-            VK_STRUCTURE_TYPE_MEMORY_BARRIER, nullptr,
-            VK_ACCESS_SHADER_WRITE_BIT | VK_ACCESS_TRANSFER_WRITE_BIT,
-            VK_ACCESS_HOST_READ_BIT | VK_ACCESS_HOST_WRITE_BIT};
+        if (m_level == VK_COMMAND_BUFFER_LEVEL_PRIMARY) {
+            VkMemoryBarrier memoryBarrier = {
+                VK_STRUCTURE_TYPE_MEMORY_BARRIER, nullptr,
+                VK_ACCESS_SHADER_WRITE_BIT | VK_ACCESS_TRANSFER_WRITE_BIT,
+                VK_ACCESS_HOST_READ_BIT | VK_ACCESS_HOST_WRITE_BIT};
 
-        vkCmdPipelineBarrier(m_command_buffer,
-                             VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT |
-                                 VK_PIPELINE_STAGE_TRANSFER_BIT,
-                             VK_PIPELINE_STAGE_HOST_BIT,
-                             0, // dependencyFlags
-                             1, // memoryBarrierCount
-                             &memoryBarrier,
-                             0,        // bufferMemoryBarrierCount
-                             nullptr,  // pBufferMemoryBarriers
-                             0,        // imageMemoryBarrierCount
-                             nullptr); // pImageMemoryBarriers
+            vkCmdPipelineBarrier(m_command_buffer,
+                                 VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT |
+                                     VK_PIPELINE_STAGE_TRANSFER_BIT,
+                                 VK_PIPELINE_STAGE_HOST_BIT,
+                                 0, // dependencyFlags
+                                 1, // memoryBarrierCount
+                                 &memoryBarrier,
+                                 0,        // bufferMemoryBarrierCount
+                                 nullptr,  // pBufferMemoryBarriers
+                                 0,        // imageMemoryBarrierCount
+                                 nullptr); // pImageMemoryBarriers
+        }
 
         auto res = vkEndCommandBuffer(m_command_buffer);
         if (res != VK_SUCCESS) {
@@ -438,7 +441,7 @@ struct cvk_command_buffer {
 
     CHECK_RETURN bool submit_and_wait();
 
-    operator VkCommandBuffer() { return m_command_buffer; }
+    operator VkCommandBuffer() const { return m_command_buffer; }
 
 protected:
     cvk_command_queue_holder m_queue;
@@ -455,11 +458,10 @@ protected:
 #define CLVK_COMMAND_BATCH 0x5000
 #define CLVK_COMMAND_IMAGE_INIT 0x5001
 
-struct cvk_command {
-
+struct cvk_command : public refcounted {
     cvk_command(cl_command_type type, cvk_command_queue* queue)
         : m_type(type), m_queue(queue),
-          m_event(new cvk_event_command(m_queue->context(), this, queue)) {}
+          m_event(new cvk_event_command(m_queue->context(), queue, type)) {}
 
     virtual ~cvk_command() { m_event->release(); }
 
@@ -480,6 +482,8 @@ struct cvk_command {
             m_event_deps.push_back(dep);
         }
     }
+
+    virtual cvk_command* clone(cvk_command_queue* queue) = 0;
 
     virtual bool can_be_batched() const { return false; }
 
@@ -528,7 +532,7 @@ struct cvk_command {
         return status;
     }
 
-    cvk_event_command* event() const { return m_event; }
+    virtual cvk_event_command* event() const { return m_event; }
 
     virtual bool has_event(const cvk_event* event) const {
         return m_event == event;
@@ -560,9 +564,11 @@ struct cvk_command {
         m_event->set_status(status);
     }
 
-    CHECK_RETURN virtual cl_int set_profiling_info(cl_profiling_info pinfo) {
-        m_event->set_profiling_info_from_monotonic_clock(pinfo);
-        return CL_SUCCESS;
+    void reset_event() {
+        m_event_deps.clear();
+
+        m_event->release();
+        m_event = new cvk_event_command(m_queue->context(), m_queue, m_type);
     }
 
 protected:
@@ -610,6 +616,11 @@ struct cvk_command_buffer_host_copy final
 
     const std::vector<cvk_mem*> memory_objects() const override {
         return {m_buffer};
+    }
+
+    cvk_command* clone(cvk_command_queue* queue) override final {
+        return new cvk_command_buffer_host_copy(queue, m_type, m_buffer, m_ptr,
+                                                m_offset, m_size);
     }
 
 private:
@@ -680,14 +691,26 @@ struct cvk_command_copy_host_buffer_rect final : public cvk_command {
         const size_t* region, size_t host_row_pitch, size_t host_slice_pitch,
         size_t buffer_row_pitch, size_t buffer_slice_pitch,
         size_t elem_size = 1)
-        : cvk_command(type, queue),
-          m_copier(buffer_origin, host_origin, region, buffer_row_pitch,
-                   buffer_slice_pitch, host_row_pitch, host_slice_pitch,
-                   elem_size),
-          m_buffer(buffer), m_hostptr(hostptr) {}
+        : cvk_command_copy_host_buffer_rect(
+              queue, type, buffer, hostptr,
+              cvk_rectangle_copier(buffer_origin, host_origin, region,
+                                   buffer_row_pitch, buffer_slice_pitch,
+                                   host_row_pitch, host_slice_pitch,
+                                   elem_size)) {}
+    cvk_command_copy_host_buffer_rect(cvk_command_queue* queue,
+                                      cl_command_type type, cvk_buffer* buffer,
+                                      void* hostptr,
+                                      cvk_rectangle_copier copier)
+        : cvk_command(type, queue), m_copier(copier), m_buffer(buffer),
+          m_hostptr(hostptr) {}
 
     const std::vector<cvk_mem*> memory_objects() const override final {
         return {m_buffer};
+    }
+
+    cvk_command* clone(cvk_command_queue* queue) override final {
+        return new cvk_command_copy_host_buffer_rect(queue, m_type, m_buffer,
+                                                     m_hostptr, m_copier);
     }
 
 private:
@@ -710,6 +733,12 @@ struct cvk_command_copy_buffer final : public cvk_command {
         return {m_src_buffer, m_dst_buffer};
     }
 
+    cvk_command* clone(cvk_command_queue* queue) override final {
+        return new cvk_command_copy_buffer(queue, m_type, &*m_src_buffer,
+                                           &*m_dst_buffer, m_src_offset,
+                                           m_dst_offset, m_size);
+    }
+
 private:
     CHECK_RETURN cl_int do_action() override final;
 
@@ -727,13 +756,24 @@ struct cvk_command_copy_buffer_rect final : public cvk_command {
                                  const size_t* dst_origin, const size_t* region,
                                  size_t src_row_pitch, size_t src_slice_pitch,
                                  size_t dst_row_pitch, size_t dst_slice_pitch)
-        : cvk_command(CL_COMMAND_COPY_BUFFER_RECT, queue),
-          m_copier(src_origin, dst_origin, region, src_row_pitch,
-                   src_slice_pitch, dst_row_pitch, dst_slice_pitch, 1),
+        : cvk_command_copy_buffer_rect(
+              queue, src_buffer, dst_buffer,
+              cvk_rectangle_copier(src_origin, dst_origin, region,
+                                   src_row_pitch, src_slice_pitch,
+                                   dst_row_pitch, dst_slice_pitch, 1)) {}
+    cvk_command_copy_buffer_rect(cvk_command_queue* queue,
+                                 cvk_buffer* src_buffer, cvk_buffer* dst_buffer,
+                                 cvk_rectangle_copier copier)
+        : cvk_command(CL_COMMAND_COPY_BUFFER_RECT, queue), m_copier(copier),
           m_src_buffer(src_buffer), m_dst_buffer(dst_buffer) {}
 
     const std::vector<cvk_mem*> memory_objects() const override {
         return {m_src_buffer, m_dst_buffer};
+    }
+
+    cvk_command* clone(cvk_command_queue* queue) override final {
+        return new cvk_command_copy_buffer_rect(queue, m_src_buffer,
+                                                m_dst_buffer, m_copier);
     }
 
 private:
@@ -758,6 +798,12 @@ struct cvk_command_fill_buffer final : public cvk_command_buffer_base_region {
         return {m_buffer};
     }
 
+    cvk_command* clone(cvk_command_queue* queue) override final {
+        return new cvk_command_fill_buffer(queue, m_buffer, m_offset, m_size,
+                                           m_pattern.data(), m_pattern_size,
+                                           m_type);
+    }
+
 private:
     CHECK_RETURN cl_int do_action() override final;
 
@@ -768,77 +814,27 @@ private:
 
 struct cvk_command_batchable : public cvk_command {
     cvk_command_batchable(cl_command_type type, cvk_command_queue* queue)
-        : cvk_command(type, queue), m_query_pool(VK_NULL_HANDLE) {}
-
-    virtual ~cvk_command_batchable() {
-        if (m_query_pool != VK_NULL_HANDLE) {
-            auto vkdev = m_queue->device()->vulkan_device();
-            vkDestroyQueryPool(vkdev, m_query_pool, nullptr);
-        }
-    }
+        : cvk_command(type, queue) {}
 
     bool can_be_batched() const override {
         return !has_unresolved_dependencies();
     }
     bool is_built_before_enqueue() const override final { return false; }
 
-    CHECK_RETURN cl_int get_timestamp_query_results(cl_ulong* start,
-                                                    cl_ulong* end);
-
     CHECK_RETURN cl_int build();
     CHECK_RETURN cl_int build(cvk_command_buffer& cmdbuf);
     CHECK_RETURN virtual cl_int
     build_batchable_inner(cvk_command_buffer& cmdbuf) = 0;
 
-    CHECK_RETURN cl_int set_profiling_info_end() {
-        // If it has already been set, don't override it
-        if (m_event->get_profiling_info(CL_PROFILING_COMMAND_END) != 0) {
-            return CL_SUCCESS;
-        }
-        cl_ulong start_dev, end_dev;
-        cl_int perr = get_timestamp_query_results(&start_dev, &end_dev);
-        if (perr != CL_COMPLETE) {
-            return perr;
-        }
-        cl_ulong start_host, end_host;
-        perr = m_queue->device()->device_timer_to_host(start_dev, end_dev,
-                                                       start_host, end_host);
-        if (perr != CL_SUCCESS) {
-            return perr;
-        }
-        m_event->set_profiling_info(CL_PROFILING_COMMAND_START, start_host);
-        m_event->set_profiling_info(CL_PROFILING_COMMAND_END, end_host);
-        return CL_SUCCESS;
-    }
-
-    CHECK_RETURN cl_int
-    set_profiling_info(cl_profiling_info pinfo) override final {
-        if (!m_queue->profiling_on_device()) {
-            return cvk_command::set_profiling_info(pinfo);
-        }
-
-        if (pinfo == CL_PROFILING_COMMAND_QUEUED ||
-            pinfo == CL_PROFILING_COMMAND_SUBMIT) {
-            return cvk_command::set_profiling_info(pinfo);
-        } else if (pinfo == CL_PROFILING_COMMAND_START) {
-            return CL_SUCCESS;
-        } else {
-            CVK_ASSERT(pinfo == CL_PROFILING_COMMAND_END);
-            return set_profiling_info_end();
-        }
-    }
-
     CHECK_RETURN virtual cl_int do_post_action() { return CL_SUCCESS; }
+
+protected:
+    void reset_command_buffer() { m_command_buffer.reset(); }
 
 private:
     CHECK_RETURN cl_int do_action() override;
 
     std::unique_ptr<cvk_command_buffer> m_command_buffer;
-    VkQueryPool m_query_pool;
-
-    static const int NUM_POOL_QUERIES_PER_COMMAND = 2;
-    static const int POOL_QUERY_CMD_START = 0;
-    static const int POOL_QUERY_CMD_END = 1;
 };
 
 struct cvk_ndrange {
@@ -879,8 +875,25 @@ struct cvk_command_kernel final : public cvk_command_batchable {
     cvk_command_kernel(cvk_command_queue* q, cvk_kernel* kernel, uint32_t dims,
                        const cvk_ndrange& ndrange)
         : cvk_command_batchable(CL_COMMAND_NDRANGE_KERNEL, q), m_kernel(kernel),
+          m_dimensions(dims), m_ndrange(ndrange), m_pipeline(VK_NULL_HANDLE) {
+        m_argument_values = m_kernel->argument_values();
+        m_argument_values->retain_resources();
+        if (!m_argument_values->setup_descriptor_sets()) {
+            m_argument_values->release_resources();
+            m_argument_values = nullptr;
+        }
+    }
+
+    cvk_command_kernel(cvk_command_queue* q, cvk_kernel* kernel, uint32_t dims,
+                       const cvk_ndrange& ndrange,
+                       std::shared_ptr<cvk_kernel_argument_values> arg_values)
+        : cvk_command_batchable(CL_COMMAND_NDRANGE_KERNEL, q), m_kernel(kernel),
           m_dimensions(dims), m_ndrange(ndrange), m_pipeline(VK_NULL_HANDLE),
-          m_argument_values(nullptr) {}
+          m_argument_values(std::move(arg_values)) {
+        if (m_argument_values) {
+            m_argument_values->retain_resources();
+        }
+    }
 
     ~cvk_command_kernel() {
         if (m_argument_values) {
@@ -903,6 +916,14 @@ struct cvk_command_kernel final : public cvk_command_batchable {
             argvals = m_kernel->argument_values();
         }
         return argvals->memory_objects();
+    }
+
+    cvk_command* clone(cvk_command_queue* queue) override final {
+        if (m_argument_values != nullptr) {
+            return new cvk_command_kernel(queue, m_kernel, m_dimensions,
+                                          m_ndrange, m_argument_values);
+        }
+        return new cvk_command_kernel(queue, m_kernel, m_dimensions, m_ndrange);
     }
 
 private:
@@ -932,6 +953,16 @@ struct cvk_command_batch : public cvk_command {
     cvk_command_batch(cvk_command_queue* queue)
         : cvk_command(CLVK_COMMAND_BATCH, queue) {}
 
+    ~cvk_command_batch() {
+        m_command_buffer.reset();
+        for (auto cmd : m_commands) {
+            cmd->release();
+        }
+        for (auto event : m_events) {
+            event->release();
+        }
+    }
+
     cl_int add_command(cvk_command_batchable* cmd) {
         if (!m_command_buffer) {
             // Create command buffer and start recording on first call
@@ -950,6 +981,9 @@ struct cvk_command_batch : public cvk_command {
         cvk_debug_fn("add command %p (%s) to batch %p", cmd,
                      cl_command_type_to_string(cmd->type()), this);
         m_commands.emplace_back(cmd);
+        auto event = cmd->event();
+        event->retain();
+        m_events.emplace_back(event);
 
         return ret;
     }
@@ -961,57 +995,71 @@ struct cvk_command_batch : public cvk_command {
 
     cl_uint batch_size() { return m_commands.size(); }
 
-    CHECK_RETURN cl_int
-    set_profiling_info(cl_profiling_info pinfo) override final {
-        cl_int status = cvk_command::set_profiling_info(pinfo);
-        if (m_queue->profiling_on_device()) {
-            if (pinfo == CL_PROFILING_COMMAND_START) {
-                return status;
-            } else {
-                for (auto& cmd : m_commands) {
-                    cl_int err;
-                    if (pinfo == CL_PROFILING_COMMAND_END) {
-                        err = cmd->set_profiling_info_end();
-                    } else {
-                        err = cmd->set_profiling_info(pinfo);
-                    }
-                    // do not stop at first error, but record only the first one
-                    if (err != CL_SUCCESS && status == CL_SUCCESS) {
-                        status = err;
-                    }
-                }
-            }
-        } else {
-            for (auto& cmd : m_commands) {
-                cmd->event()->copy_profiling_info(pinfo, m_event);
-            }
-        }
-        return status;
-    }
-
     void set_event_status(cl_int status) override final {
         m_event->set_status(status);
-        for (auto& cmd : m_commands) {
-            cmd->set_event_status(status);
+        if (status == CL_RUNNING && m_queue->profiling_on_device()) {
+            return;
         }
+        if (m_queue->has_property(CL_QUEUE_PROFILING_ENABLE) &&
+            status >= CL_COMPLETE && status <= CL_QUEUED &&
+            (!m_queue->profiling_on_device() || status > CL_RUNNING)) {
+            static const cl_profiling_info status_to_profiling_info[4] = {
+                CL_PROFILING_COMMAND_END,
+                CL_PROFILING_COMMAND_START,
+                CL_PROFILING_COMMAND_SUBMIT,
+                CL_PROFILING_COMMAND_QUEUED,
+            };
+            auto pinfo = status_to_profiling_info[status];
+            for (auto& event : m_events) {
+                event->copy_profiling_info(pinfo, m_event);
+            }
+        }
+        for (auto& event : m_events) {
+            event->set_status(status);
+        }
+    }
+
+    cvk_event_command* event() const override final {
+        CVK_ASSERT(m_events.size() > 0);
+        return m_events.back();
     }
 
     bool has_event(const cvk_event* event) const override final {
         if (m_event == event) {
             return true;
         }
-        for (const auto& cmd : m_commands) {
-            if (cmd->event() == event) {
+        for (const auto& ev : m_events) {
+            if (ev == event) {
                 return true;
             }
         }
         return false;
     }
 
+    const std::vector<cvk_mem*> memory_objects() const override {
+        std::vector<cvk_mem*> objects;
+        for (auto& cmd : m_commands) {
+            for (auto obj : cmd->memory_objects()) {
+                objects.push_back(obj);
+            }
+        }
+        return objects;
+    }
+
+    cvk_command* clone(cvk_command_queue* queue) override final {
+        auto new_batch = new cvk_command_batch(queue);
+        for (auto command : m_commands) {
+            new_batch->add_command(
+                (cvk_command_batchable*)command->clone(queue));
+        }
+        return new_batch;
+    }
+
 private:
     CHECK_RETURN cl_int do_action() override final;
 
-    std::vector<std::unique_ptr<cvk_command_batchable>> m_commands;
+    std::vector<cvk_command_batchable*> m_commands;
+    std::vector<cvk_event_command*> m_events;
     std::unique_ptr<cvk_command_buffer> m_command_buffer;
 };
 
@@ -1040,6 +1088,11 @@ struct cvk_command_map_buffer final : public cvk_command_buffer_base_region {
         return {m_buffer};
     }
 
+    cvk_command* clone(cvk_command_queue* queue) override final {
+        return new cvk_command_map_buffer(queue, m_buffer, m_offset, m_size,
+                                          m_flags, m_type, m_image);
+    }
+
 private:
     CHECK_RETURN cl_int do_action() override final;
 
@@ -1064,6 +1117,10 @@ struct cvk_command_unmap_buffer final : public cvk_command_buffer_base {
         return {m_buffer};
     }
 
+    cvk_command* clone(cvk_command_queue* queue) override final {
+        return new cvk_command_unmap_buffer(queue, m_buffer, m_mapped_ptr);
+    }
+
 private:
     CHECK_RETURN cl_int do_action() override final;
 
@@ -1077,6 +1134,10 @@ struct cvk_command_dep : public cvk_command {
     bool should_early_flush() const override final { return false; }
 
     const std::vector<cvk_mem*> memory_objects() const override { return {}; }
+
+    cvk_command* clone(cvk_command_queue* queue) override final {
+        return new cvk_command_dep(queue, m_type);
+    }
 
 private:
     CHECK_RETURN cl_int do_action() override final { return CL_COMPLETE; }
@@ -1111,6 +1172,12 @@ struct cvk_command_buffer_image_copy final : public cvk_command_batchable {
         return {m_buffer, m_image};
     }
 
+    cvk_command* clone(cvk_command_queue* queue) override final {
+        return new cvk_command_buffer_image_copy(m_type, m_copy_type, queue,
+                                                 m_buffer, m_image, m_offset,
+                                                 m_origin, m_region);
+    }
+
 private:
     void build_inner_image_to_buffer(cvk_command_buffer& cmdbuf,
                                      const VkBufferImageCopy& region);
@@ -1139,6 +1206,10 @@ struct cvk_command_map_image final : public cvk_command {
         return {};
     }
 
+    cvk_command* clone(cvk_command_queue* queue) override final {
+        return new cvk_command_map_image(queue, m_image);
+    }
+
 private:
     CHECK_RETURN cl_int do_action() override final { return CL_COMPLETE; };
 
@@ -1158,6 +1229,10 @@ struct cvk_command_unmap_image final : public cvk_command {
 
     const std::vector<cvk_mem*> memory_objects() const override final {
         return {m_image};
+    }
+
+    cvk_command* clone(cvk_command_queue* queue) override final {
+        return new cvk_command_unmap_image(queue, m_image, m_mapped_ptr);
     }
 
 private:
@@ -1185,6 +1260,12 @@ struct cvk_command_image_image_copy final : public cvk_command_batchable {
         return {m_src_image, m_dst_image};
     }
 
+    cvk_command* clone(cvk_command_queue* queue) override final {
+        return new cvk_command_image_image_copy(queue, m_src_image, m_dst_image,
+                                                m_src_origin, m_dst_origin,
+                                                m_region);
+    }
+
 private:
     cvk_image_holder m_src_image;
     cvk_image_holder m_dst_image;
@@ -1203,6 +1284,11 @@ struct cvk_command_fill_image final : public cvk_command {
           m_pattern(pattern), m_pattern_size(pattern_size), m_region(region) {}
 
     const std::vector<cvk_mem*> memory_objects() const override { return {}; }
+
+    cvk_command* clone(cvk_command_queue* queue) override final {
+        return new cvk_command_fill_image(queue, m_ptr, m_pattern,
+                                          m_pattern_size, m_region);
+    }
 
 private:
     CHECK_RETURN cl_int do_action() override final;
@@ -1234,6 +1320,10 @@ struct cvk_command_image_init final : public cvk_command_batchable {
         }
     }
 
+    cvk_command* clone(cvk_command_queue* queue) override final {
+        return new cvk_command_image_init(queue, m_image);
+    }
+
 private:
     cvk_image_holder m_image;
 };
@@ -1259,6 +1349,12 @@ struct cvk_command_buffer_device_copy final : public cvk_command_batchable {
 
     const std::vector<cvk_mem*> memory_objects() const override final {
         return {m_src_buffer, m_dst_buffer};
+    }
+
+    cvk_command* clone(cvk_command_queue* queue) override final {
+        std::vector<VkBufferCopy> regions = m_regions;
+        return new cvk_command_buffer_device_copy(
+            m_type, queue, m_src_buffer, m_dst_buffer, std::move(regions));
     }
 
 private:
@@ -1292,6 +1388,59 @@ struct cvk_command_external_mem_objects final : public cvk_command_batchable {
         return ret;
     }
 
+    cvk_command* clone(cvk_command_queue* queue) override final {
+        std::vector<cl_mem> mems;
+        mems.reserve(m_mem_objects.size());
+        for (const auto& mem : m_mem_objects) {
+            mems.push_back(mem);
+        }
+        return new cvk_command_external_mem_objects(
+            queue, m_type, static_cast<cl_uint>(mems.size()), mems.data());
+    }
+
 private:
     std::vector<cvk_mem_holder> m_mem_objects;
+};
+
+struct cvk_command_fill_image_on_device final : public cvk_command_batchable {
+    cvk_command_fill_image_on_device(cvk_command_queue* queue, cvk_image* image)
+        : cvk_command_batchable(CL_COMMAND_FILL_IMAGE, queue), m_image(image) {
+        CVK_ASSERT(!m_image->is_backed_by_buffer_view());
+    }
+
+    CHECK_RETURN cl_int init(const void* fill_color,
+                             const std::array<size_t, 3>& origin,
+                             const std::array<size_t, 3>& region);
+
+    CHECK_RETURN cl_int
+    build_batchable_inner(cvk_command_buffer& cmdbuf) override final;
+
+    const std::vector<cvk_mem*> memory_objects() const override {
+        return {m_image};
+    }
+
+    cvk_command* clone(cvk_command_queue* queue) override final {
+        CVK_ASSERT(m_cmd != nullptr);
+        auto cloned_cmd = std::unique_ptr<cvk_command_batchable>(
+            static_cast<cvk_command_batchable*>(m_cmd->clone(queue)));
+        return new cvk_command_fill_image_on_device(queue, m_image,
+                                                    std::move(cloned_cmd));
+    }
+
+private:
+    cvk_command_fill_image_on_device(cvk_command_queue* queue, cvk_image* image,
+                                     std::unique_ptr<cvk_command_batchable> cmd)
+        : cvk_command_batchable(CL_COMMAND_FILL_IMAGE, queue), m_image(image),
+          m_cmd(std::move(cmd)) {}
+
+    bool use_staging_buffer() const;
+    CHECK_RETURN cl_int init_staging_buffer(
+        const void* fill_color, const std::array<size_t, 3>& origin,
+        const std::array<size_t, 3>& region);
+    CHECK_RETURN cl_int init_kernel(const void* fill_color,
+                                    const std::array<size_t, 3>& origin,
+                                    const std::array<size_t, 3>& region);
+
+    cvk_image_holder m_image;
+    std::unique_ptr<cvk_command_batchable> m_cmd;
 };

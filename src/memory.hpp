@@ -887,6 +887,7 @@ struct cvk_image : public cvk_mem {
         return m_buffer_view;
     }
     const cl_image_format& format() const { return m_format; }
+    VkFormat vulkan_format() const { return m_vk_format; }
     size_t element_size() const {
         switch (m_format.image_channel_data_type) {
         case CL_UNORM_SHORT_555:
