@@ -97,9 +97,11 @@ struct cvk_command_pool {
 
     cvk_command_pool(cvk_device* device, uint32_t queue_family)
         : m_device(device), m_queue_family(queue_family),
-          m_command_pool(VK_NULL_HANDLE) {}
+          m_command_pool(VK_NULL_HANDLE),
+          m_max_cached_command_buffers(device->max_cached_command_buffers()) {}
 
     ~cvk_command_pool() {
+        m_free_primary_cmdbufs.clear();
         if (m_command_pool != VK_NULL_HANDLE) {
             vkDestroyCommandPool(m_device->vulkan_device(), m_command_pool,
                                  nullptr);
@@ -109,7 +111,8 @@ struct cvk_command_pool {
     CHECK_RETURN VkResult init() {
         VkCommandPoolCreateFlags flags = 0;
         if (m_device->is_driver_behavior_enabled(
-                cvk_device::use_reset_command_buffer_bit)) {
+                cvk_device::use_reset_command_buffer_bit) ||
+            m_max_cached_command_buffers > 0) {
             flags |= VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT;
         }
 
@@ -122,8 +125,13 @@ struct cvk_command_pool {
                                    nullptr, &m_command_pool);
     }
 
-    VkResult allocate_command_buffer(VkCommandBuffer* buf);
-    void free_command_buffer(VkCommandBuffer buf);
+    VkResult allocate_command_buffer(
+        VkCommandBuffer* buf,
+        VkCommandBufferLevel level = VK_COMMAND_BUFFER_LEVEL_PRIMARY);
+    void free_command_buffer(
+        VkCommandBuffer buf,
+        VkCommandBufferLevel level = VK_COMMAND_BUFFER_LEVEL_PRIMARY,
+        bool reusable = false);
 
     void lock() { m_lock.lock(); }
 
@@ -134,6 +142,8 @@ private:
     uint32_t m_queue_family;
     VkCommandPool m_command_pool;
     std::mutex m_lock;
+    uint32_t m_max_cached_command_buffers;
+    std::vector<VkCommandBuffer> m_free_primary_cmdbufs;
 };
 
 struct cvk_command_queue : public _cl_command_queue, api_object {
@@ -170,12 +180,18 @@ struct cvk_command_queue : public _cl_command_queue, api_object {
                config.queue_profiling_use_timestamp_queries;
     }
 
-    CHECK_RETURN bool allocate_command_buffer(VkCommandBuffer* cmdbuf) {
-        return m_command_pool.allocate_command_buffer(cmdbuf) == VK_SUCCESS;
+    CHECK_RETURN bool allocate_command_buffer(
+        VkCommandBuffer* cmdbuf,
+        VkCommandBufferLevel level = VK_COMMAND_BUFFER_LEVEL_PRIMARY) {
+        return m_command_pool.allocate_command_buffer(cmdbuf, level) ==
+               VK_SUCCESS;
     }
 
-    void free_command_buffer(VkCommandBuffer cmdbuf) {
-        return m_command_pool.free_command_buffer(cmdbuf);
+    void free_command_buffer(
+        VkCommandBuffer cmdbuf,
+        VkCommandBufferLevel level = VK_COMMAND_BUFFER_LEVEL_PRIMARY,
+        bool reusable = false) {
+        return m_command_pool.free_command_buffer(cmdbuf, level, reusable);
     }
 
     cvk_buffer* get_or_create_printf_buffer() {
@@ -374,12 +390,15 @@ private:
 };
 
 struct cvk_command_buffer {
-    cvk_command_buffer(cvk_command_queue* queue)
-        : m_queue(queue), m_command_buffer(VK_NULL_HANDLE) {}
+    cvk_command_buffer(
+        cvk_command_queue* queue,
+        VkCommandBufferLevel level = VK_COMMAND_BUFFER_LEVEL_PRIMARY)
+        : m_queue(queue), m_level(level), m_command_buffer(VK_NULL_HANDLE),
+          m_reusable(false) {}
 
     ~cvk_command_buffer() {
         if (m_command_buffer != VK_NULL_HANDLE) {
-            m_queue->free_command_buffer(m_command_buffer);
+            m_queue->free_command_buffer(m_command_buffer, m_level, m_reusable);
         }
     }
 
@@ -409,7 +428,11 @@ struct cvk_command_buffer {
                              nullptr); // pImageMemoryBarriers
 
         auto res = vkEndCommandBuffer(m_command_buffer);
-        return res == VK_SUCCESS;
+        if (res != VK_SUCCESS) {
+            return false;
+        }
+        m_reusable = true;
+        return true;
     }
 
     CHECK_RETURN bool submit_and_wait();
@@ -418,7 +441,14 @@ struct cvk_command_buffer {
 
 protected:
     cvk_command_queue_holder m_queue;
+    VkCommandBufferLevel m_level;
     VkCommandBuffer m_command_buffer;
+    // Whether m_command_buffer can safely be returned to the command pool cache
+    // and implicitly reset by vkBeginCommandBuffer: true only after end()
+    // succeeds and (if submitted) submit_and_wait() completes without error,
+    // ensuring it is never reused while recording, pending, or after an error
+    // (VUID-vkBeginCommandBuffer-commandBuffer-00049).
+    bool m_reusable;
 };
 
 #define CLVK_COMMAND_BATCH 0x5000
